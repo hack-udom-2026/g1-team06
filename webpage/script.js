@@ -2,52 +2,62 @@ const input = document.getElementById("new-homework");
 const addButton = document.getElementById("add-button");
 const list = document.getElementById("homework-list");
 
-let homework = [
-  "การบ้านวิชาคณิตศาสตร์",
-  "การบ้านวิชาภาษาไทย",
-  "การบ้านวิชาวิทยาศาสตร์"
-];
+let homework = [];
+
+async function loadHomework() {
+  const response = await fetch("/api/items");
+  homework = await response.json();
+  render();
+}
 
 function render() {
   list.innerHTML = "";
-  homework.forEach((title, index) => {
-    const item = document.createElement("li");
-    item.className = "homework-item";
+  homework.forEach((item) => {
+    const row = document.createElement("li");
+    row.className = "homework-item";
 
     const text = document.createElement("span");
-    text.textContent = title;
+    text.textContent = item.title;
 
     const edit = document.createElement("button");
     edit.type = "button";
     edit.textContent = "แก้ไข";
-    edit.onclick = () => {
-      const newTitle = prompt("แก้ไขการบ้าน", title);
-      if (newTitle && newTitle.trim()) {
-        homework[index] = newTitle.trim();
-        render();
-      }
+    edit.onclick = async () => {
+      const newTitle = prompt("แก้ไขการบ้าน", item.title);
+      if (!newTitle || !newTitle.trim()) return;
+
+      await fetch(`/api/items/${item.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: newTitle.trim() })
+      });
+      await loadHomework();
     };
 
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "ลบ";
-    remove.onclick = () => {
-      homework.splice(index, 1);
-      render();
+    remove.onclick = async () => {
+      await fetch(`/api/items/${item.id}`, { method: "DELETE" });
+      await loadHomework();
     };
 
-    item.append(text, edit, remove);
-    list.append(item);
+    row.append(text, edit, remove);
+    list.append(row);
   });
 }
 
-addButton.onclick = () => {
+addButton.onclick = async () => {
   const title = input.value.trim();
-  if (title) {
-    homework.push(title);
-    input.value = "";
-    render();
-  }
+  if (!title) return;
+
+  await fetch("/api/items", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title })
+  });
+  input.value = "";
+  await loadHomework();
 };
 
-render();
+loadHomework();
