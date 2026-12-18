@@ -6,52 +6,78 @@ import { env } from "cloudflare:workers";
 const app = express();
 app.use(express.json());
 
-let items = [
-  { id: 1, title: "การบ้านวิชาภาษาอังกฤษ" },
-  { id: 2, title: "การบ้านวิชาสังคมศึกษา" },
-  { id: 3, title: "การบ้านวิชาสุขศึกษา" }
-];
+let ready;
 
-let nextId = 4;
+async function ensureTable() {
+  if (!ready) {
+    ready = env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS homework (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL UNIQUE,
+        done INTEGER DEFAULT 0
+      )`
+    ).run().then(() =>
+      env.DB.prepare("ALTER TABLE homework ADD COLUMN done INTEGER DEFAULT 0")
+        .run()
+        .catch(() => {})
+    );
+  }
+  return ready;
+}
 
-app.get("/api/items", (req, res) => {
-  res.json(items);
+app.get("/api/items", async (req, res) => {
+  await ensureTable();
+  const { results } = await env.DB.prepare(
+    "SELECT id, title, done FROM homework ORDER BY id"
+  ).all();
+  res.json(results);
 });
 
-app.post("/api/items", (req, res) => {
+app.post("/api/items", async (req, res) => {
+  await ensureTable();
   const title = (req.body?.title ?? "").trim();
   if (!title) {
     return res.status(400).json({ error: "title is empty" });
   }
 
-  const item = { id: nextId++, title };
-  items.push(item);
+  const item = await env.DB.prepare(
+    "INSERT INTO homework (title) VALUES (?) RETURNING *"
+  ).bind(title).first();
   res.status(201).json(item);
 });
 
-app.put("/api/items/:id", (req, res) => {
-  const item = items.find((entry) => entry.id === Number(req.params.id));
-  if (!item) {
+app.put("/api/items/:id", async (req, res) => {
+  await ensureTable();
+  const id = Number(req.params.id);
+  const existing = await env.DB.prepare(
+    "SELECT * FROM homework WHERE id = ?"
+  ).bind(id).first();
+  if (!existing) {
     return res.status(404).json({ error: "not found" });
   }
 
-  if (typeof req.body?.title === "string" && req.body.title.trim()) {
-    item.title = req.body.title.trim();
-  }
-  if (typeof req.body?.done === "boolean") {
-    item.done = req.body.done;
-  }
+  const title = typeof req.body?.title === "string" && req.body.title.trim()
+    ? req.body.title.trim()
+    : existing.title;
+  const done = typeof req.body?.done === "boolean"
+    ? (req.body.done ? 1 : 0)
+    : existing.done;
 
+  const item = await env.DB.prepare(
+    "UPDATE homework SET title = ?, done = ? WHERE id = ? RETURNING *"
+  ).bind(title, done, id).first();
   res.json(item);
 });
 
-app.delete("/api/items/:id", (req, res) => {
-  const index = items.findIndex((entry) => entry.id === Number(req.params.id));
-  if (index === -1) {
+app.delete("/api/items/:id", async (req, res) => {
+  await ensureTable();
+  const deleted = await env.DB.prepare(
+    "DELETE FROM homework WHERE id = ? RETURNING id"
+  ).bind(Number(req.params.id)).first();
+  if (!deleted) {
     return res.status(404).json({ error: "not found" });
   }
 
-  items.splice(index, 1);
   res.status(204).end();
 });
 
